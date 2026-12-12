@@ -1,11 +1,18 @@
 
 import express from "express";
 import cors from "cors";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const app = express();
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 app.use(cors());
 app.use(express.json({ limit: "1mb" }));
+
+// Serve the dashboard from the same Render service.
+app.use(express.static(__dirname));
 
 const TIMEFRAMES = [
   "1min", "5min", "15min", "30min", "1h", "4h", "1day"
@@ -78,16 +85,9 @@ function analyse(candles) {
   const recentLow = Math.min(...lows.slice(-20));
 
   return {
-    direction,
-    score,
-    last,
-    fast,
-    slow,
-    momentum,
-    rsi: strength,
-    atr,
-    recentHigh,
-    recentLow
+    direction, score, last, fast, slow,
+    momentum, rsi: strength, atr,
+    recentHigh, recentLow
   };
 }
 
@@ -108,23 +108,24 @@ async function getCandles(symbol, interval, apiKey) {
   return data.values;
 }
 
+// Dashboard
 app.get("/", (req, res) => {
-  res.json({
-    name: "GPT Trade Pro",
-    status: "Backend running"
-  });
+  res.sendFile(path.join(__dirname, "index.html"));
 });
 
+// Health check
 app.get("/api/health", (req, res) => {
   res.json({ status: "online" });
 });
 
+// Signal engine
 app.post("/api/signal", async (req, res) => {
   try {
     const symbol = req.body.symbol;
     const selected = req.body.timeframe || req.body.interval || "4h";
     const style = req.body.style || "swing";
-    const apiKey = req.body.apiKey || req.body.apikey;
+    const apiKey = req.body.apiKey || req.body.apikey ||
+                   process.env.TWELVE_DATA_API_KEY;
 
     if (!symbol || !apiKey) {
       return res.status(400).json({
@@ -138,14 +139,10 @@ app.post("/api/signal", async (req, res) => {
       });
     }
 
-    // Retrieve all seven timeframes.
     const results = await Promise.all(
       TIMEFRAMES.map(async timeframe => {
         const candles = await getCandles(symbol, timeframe, apiKey);
-        return {
-          timeframe,
-          analysis: analyse(candles)
-        };
+        return { timeframe, analysis: analyse(candles) };
       })
     );
 
@@ -156,7 +153,6 @@ app.post("/api/signal", async (req, res) => {
     const sells = results.filter(x => x.analysis.direction === "SELL").length;
 
     let signal = "NO SETUP";
-
     if (buys >= 4 && a.direction === "BUY") signal = "BUY";
     if (sells >= 4 && a.direction === "SELL") signal = "SELL";
 
@@ -177,48 +173,21 @@ app.post("/api/signal", async (req, res) => {
 
     const entry = a.last;
     const stopLoss = signal === "BUY"
-      ? entry - stopDistance
-      : entry + stopDistance;
+      ? entry - stopDistance : entry + stopDistance;
     const takeProfit = signal === "BUY"
-      ? entry + rewardDistance
-      : entry - rewardDistance;
+      ? entry + rewardDistance : entry - rewardDistance;
 
     const precision = entry < 1 ? 5 : 3;
 
     const readings = [
-      {
-        name: "Trend",
-        value: a.direction === "MIXED" ? "Mixed" : a.direction
-      },
-      {
-        name: "EMA 20/50",
-        value: a.fast > a.slow ? "Bullish" : "Bearish"
-      },
-      {
-        name: "Momentum",
-        value: a.momentum > 0 ? "Positive" : "Negative"
-      },
-      {
-        name: "RSI",
-        value: a.rsi.toFixed(1)
-      },
-      {
-        name: "Move in selected timeframe",
-        value: ((a.momentum / a.last) * 100).toFixed(3) + "%"
-      },
-      {
-        name: "Level above / below",
-        value: a.recentHigh.toFixed(precision) + " / " +
-               a.recentLow.toFixed(precision)
-      },
-      {
-        name: "Session",
-        value: "Session information not supplied by feed"
-      },
-      {
-        name: "Summary",
-        value: `${buys} bullish / ${sells} bearish timeframes`
-      }
+      { name: "Trend", value: a.direction === "MIXED" ? "Mixed" : a.direction },
+      { name: "EMA 20/50", value: a.fast > a.slow ? "Bullish" : "Bearish" },
+      { name: "Momentum", value: a.momentum > 0 ? "Positive" : "Negative" },
+      { name: "RSI", value: a.rsi.toFixed(1) },
+      { name: "Move in selected timeframe", value: ((a.momentum / a.last) * 100).toFixed(3) + "%" },
+      { name: "Level above / below", value: a.recentHigh.toFixed(precision) + " / " + a.recentLow.toFixed(precision) },
+      { name: "Session", value: "Session information not supplied by feed" },
+      { name: "Summary", value: `${buys} bullish / ${sells} bearish timeframes` }
     ];
 
     const forecasts = results.map(item => {
@@ -227,10 +196,7 @@ app.post("/api/signal", async (req, res) => {
         ? (x.momentum >= 0 ? "UP" : "DOWN")
         : x.direction === "BUY" ? "UP" : "DOWN";
 
-      const confidenceEstimate = Math.min(
-        85,
-        50 + Math.abs(x.score) * 7
-      );
+      const confidenceEstimate = Math.min(85, 50 + Math.abs(x.score) * 7);
 
       return {
         timeframe: item.timeframe,
@@ -242,14 +208,11 @@ app.post("/api/signal", async (req, res) => {
     });
 
     res.json({
-      symbol,
-      signal,
-      confidence,
+      symbol, signal, confidence,
       entry: entry.toFixed(precision),
       stopLoss: stopLoss.toFixed(precision),
       takeProfit: takeProfit.toFixed(precision),
-      readings,
-      forecasts
+      readings, forecasts
     });
 
   } catch (error) {

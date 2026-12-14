@@ -56,6 +56,7 @@ try { data = JSON.parse(event.data); }
 catch { return; }
 
 const id = data.req_id;
+
 if(id && pending.has(id)) {
 const item = pending.get(id);
 pending.delete(id);
@@ -95,7 +96,14 @@ reject(new Error("Deriv did not respond in time."));
 },15000);
 
 pending.set(id,{resolve,reject,timer});
+
+try {
 ws.send(JSON.stringify(payload));
+} catch(error) {
+clearTimeout(timer);
+pending.delete(id);
+reject(error);
+}
 });
 }
 
@@ -156,6 +164,7 @@ let value = values[0];
 for(let i=1;i<values.length;i++) {
 value = values[i]*k + value*(1-k);
 }
+
 return value;
 }
 
@@ -164,6 +173,7 @@ let gains=0,losses=0;
 
 for(let i=values.length-period;i<values.length;i++) {
 const change=values[i]-values[i-1];
+
 if(change>0) gains+=change;
 else losses-=change;
 }
@@ -172,6 +182,7 @@ const averageGain=gains/period;
 const averageLoss=losses/period;
 
 if(averageLoss===0) return 100;
+if(averageGain===0) return 0;
 
 return 100-(100/(1+averageGain/averageLoss));
 }
@@ -181,8 +192,8 @@ const closes=candles.map(c=>c.close);
 const last=candles[candles.length-1];
 const previous=candles[candles.length-2];
 
-const fast=ema(closes.slice(-100),20);
-const slow=ema(closes.slice(-200),50);
+const fast=ema(closes,20);
+const slow=ema(closes,50);
 const momentum=rsi(closes);
 
 const recent=candles.slice(-21,-1);
@@ -195,21 +206,56 @@ const bearish=last.close<last.open;
 const breakoutUp=last.close>resistance;
 const breakoutDown=last.close<support;
 
-let signal="NO SETUP";
-let reason="Conditions are not sufficiently aligned.";
+let trend="Neutral";
 
-if(fast>slow && last.close>fast &&
-momentum>=52 && momentum<=70 &&
-bullish && breakoutUp) {
+if(fast>slow && last.close>fast) trend="Bullish";
+if(fast<slow && last.close<fast) trend="Bearish";
+
+let signal="NO SETUP";
+let reason="Trend, momentum and candle confirmation are not aligned.";
+
+if(
+trend==="Bullish" &&
+momentum>=52 &&
+momentum<=70 &&
+bullish &&
+breakoutUp
+) {
 signal="BUY";
-reason="Bullish trend and resistance breakout confirmed.";
+reason="Bullish EMA trend, momentum and resistance breakout confirmed.";
 }
 
-if(fast<slow && last.close<fast &&
-momentum<=48 && momentum>=30 &&
-bearish && breakoutDown) {
+if(
+trend==="Bearish" &&
+momentum<=48 &&
+momentum>=30 &&
+bearish &&
+breakoutDown
+) {
 signal="SELL";
-reason="Bearish trend and support breakout confirmed.";
+reason="Bearish EMA trend, momentum and support breakdown confirmed.";
+}
+
+// Two-candle directional outlook.
+// This is a technical bias estimate, not a guaranteed prediction.
+
+const previousFast=ema(closes.slice(0,-1),20);
+const previousSlow=ema(closes.slice(0,-1),50);
+
+const rising=fast>previousFast && last.close>previous.close;
+const falling=fast<previousFast && last.close<previous.close;
+
+let outlook="SIDEWAYS";
+let outlookReason="Mixed market conditions.";
+
+if(trend==="Bullish" && momentum>50 && rising) {
+outlook="UP";
+outlookReason="Bullish trend and rising momentum.";
+}
+
+if(trend==="Bearish" && momentum<50 && falling) {
+outlook="DOWN";
+outlookReason="Bearish trend and falling momentum.";
 }
 
 const highs=candles.slice(-15).map(c=>c.high);
@@ -218,17 +264,13 @@ const lows=candles.slice(-15).map(c=>c.low);
 const recentHigh=Math.max(...highs);
 const recentLow=Math.min(...lows);
 
-const isForex = !["XAU/USD","BTC/USD"].includes(symbol);
-const pip = symbol.includes("JPY") ? 0.01 :
-symbol==="XAU/USD" ? 0.1 :
-symbol==="BTC/USD" ? 1 : 0.0001;
-
 let stopLoss=0;
 let takeProfit=0;
 
 if(signal==="BUY") {
 stopLoss=recentLow;
 const risk=last.close-stopLoss;
+
 if(risk<=0) signal="NO SETUP";
 else takeProfit=last.close+(risk*2);
 }
@@ -236,37 +278,52 @@ else takeProfit=last.close+(risk*2);
 if(signal==="SELL") {
 stopLoss=recentHigh;
 const risk=stopLoss-last.close;
+
 if(risk<=0) signal="NO SETUP";
 else takeProfit=last.close-(risk*2);
 }
 
-const precision=symbol==="BTC/USD"?2:
-symbol==="XAU/USD"?2:
-symbol.includes("JPY")?3:5;
+const precision=
+symbol==="BTC/USD" || symbol==="XAU/USD" ? 2 :
+symbol.includes("JPY") ? 3 : 5;
 
-const confidence=Math.min(95,Math.round(
-45+
-Math.abs(momentum-50)*0.8+
-(Math.abs(fast-slow)/last.close)*1000
-));
+// Strength score measures indicator agreement.
+// It is NOT a win probability.
+
+let strength=0;
+
+if(trend!=="Neutral") strength+=25;
+if(momentum>50 && trend==="Bullish") strength+=20;
+if(momentum<50 && trend==="Bearish") strength+=20;
+if(bullish && trend==="Bullish") strength+=15;
+if(bearish && trend==="Bearish") strength+=15;
+if(breakoutUp && trend==="Bullish") strength+=25;
+if(breakoutDown && trend==="Bearish") strength+=25;
+
+strength=Math.min(100,strength);
 
 return {
 symbol,
 signal,
+trend,
+outlook,
+outlookReason,
 entry:last.close.toFixed(precision),
 stopLoss:signal==="NO SETUP"?"—":stopLoss.toFixed(precision),
 takeProfit:signal==="NO SETUP"?"—":takeProfit.toFixed(precision),
-confidence,
+confidence:strength,
 reason,
 readings:[
-{name:"Trend",value:fast>slow?"Bullish":"Bearish"},
-{name:"EMA 20/50",value:fast.toFixed(precision)+" / "+slow.toFixed(precision)},
-{name:"Momentum",value:momentum.toFixed(1)},
+{name:"Market trend",value:trend},
+{name:"EMA 20 / 50",value:fast.toFixed(precision)+" / "+slow.toFixed(precision)},
 {name:"RSI 14",value:momentum.toFixed(1)},
+{name:"Momentum",value:momentum>50?"Positive":momentum<50?"Negative":"Neutral"},
 {name:"Latest close",value:last.close.toFixed(precision)},
 {name:"Support / resistance",value:support.toFixed(precision)+" / "+resistance.toFixed(precision)},
-{name:"Candle",value:bullish?"Bullish":bearish?"Bearish":"Neutral"},
-{name:"Setup",value:reason}
+{name:"Latest candle",value:bullish?"Bullish":bearish?"Bearish":"Neutral"},
+{name:"Next two candles",value:outlook+" bias"},
+{name:"Outlook reason",value:outlookReason},
+{name:"Signal decision",value:reason}
 ]
 };
 }
@@ -292,8 +349,10 @@ return analyse(candles,symbol);
 
 function showSignal(data) {
 $("signal").textContent=data.signal;
+
 $("signal").className="signalword "+
-(data.signal==="SELL"?"sell":"");
+(data.signal==="BUY"?"buy":
+data.signal==="SELL"?"sell":"");
 
 $("signalHint").textContent=data.reason;
 
@@ -312,13 +371,13 @@ data.confidence>=(i+1)*30);
 
 $("readings").innerHTML=data.readings.map((v,i)=>`
 <div class="reading">
-<div class="ricon">${["⌁","⌁","ϟ","◉","↕","／","◷","✓"][i]}</div>
+<div class="ricon">${["⌁","⌁","◉","ϟ","↕","／","◷","↗","◷","✓"][i]}</div>
 <div><b>${escapeHTML(v.name)}</b>
 <small>${escapeHTML(v.value)}</small></div>
 </div>
 `).join("");
 
-$("count").textContent="8 of 8";
+$("count").textContent="7 of 7";
 $("status").textContent="Deriv market data · "+
 data.symbol+" · "+new Date().toLocaleTimeString();
 }
@@ -328,6 +387,7 @@ button.onclick=()=>{
 document.querySelectorAll("[data-page]").forEach(b=>
 b.classList.toggle("active",b===button)
 );
+
 ["dashboard","settings","profile"].forEach(page=>
 $(page).classList.toggle("hidden",
 page!==button.dataset.page)
@@ -340,6 +400,7 @@ button.onclick=()=>{
 document.querySelectorAll("#expiry button").forEach(b=>
 b.classList.remove("active")
 );
+
 button.classList.add("active");
 };
 });
@@ -347,6 +408,7 @@ button.classList.add("active");
 $("pairToggle").onclick=()=>{
 let index=choices.indexOf(pair);
 pair=choices[(index+1)%choices.length];
+
 $("assetName").textContent=pair;
 $("currentTab").textContent="★ "+pair;
 };
@@ -365,6 +427,7 @@ const data=await requestSignal(pair);
 showSignal(data);
 } catch(error) {
 $("signal").textContent="—";
+$("signal").className="signalword";
 $("signalHint").textContent="Signal unavailable";
 $("instruction").textContent="No confirmed setup.";
 $("status").textContent=error.message;
@@ -401,24 +464,25 @@ try {
 const data=await requestSignal(symbol);
 checked++;
 
-if(data.signal==="BUY"||data.signal==="SELL") {
-found++;
-}
+if(data.signal==="BUY"||data.signal==="SELL") found++;
+
+const arrow=
+data.signal==="BUY"?"↗":
+data.signal==="SELL"?"↘":"—";
 
 $("allResults").insertAdjacentHTML("beforeend",`
 <div class="reading">
-<div class="ricon">${
-data.signal==="BUY"?"↗":
-data.signal==="SELL"?"↘":"—"
-}</div>
-<div><b>${escapeHTML(symbol)} · ${data.signal}</b>
+<div class="ricon">${arrow}</div>
+<div><b>${escapeHTML(symbol)} · ${escapeHTML(data.signal)}</b>
 <small>${escapeHTML(data.reason)}<br>
+Next two candles: ${escapeHTML(data.outlook)} bias<br>
 Entry: ${data.entry} · SL: ${data.stopLoss}
 · TP: ${data.takeProfit}</small></div>
 </div>
 `);
 } catch(error) {
 errors++;
+
 $("allResults").insertAdjacentHTML("beforeend",`
 <div class="reading"><div class="ricon">!</div>
 <div><b>${escapeHTML(symbol)}</b>

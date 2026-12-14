@@ -237,7 +237,7 @@ reason="Bearish EMA trend, momentum and support breakdown confirmed.";
 }
 
 // Two-candle directional outlook.
-// This is a technical bias estimate, not a guaranteed prediction.
+// Technical bias only, not a guaranteed prediction.
 
 const previousFast=ema(closes.slice(0,-1),20);
 const previousSlow=ema(closes.slice(0,-1),50);
@@ -287,8 +287,7 @@ const precision=
 symbol==="BTC/USD" || symbol==="XAU/USD" ? 2 :
 symbol.includes("JPY") ? 3 : 5;
 
-// Strength score measures indicator agreement.
-// It is NOT a win probability.
+// Strength measures indicator agreement, not win probability.
 
 let strength=0;
 
@@ -413,10 +412,6 @@ $("assetName").textContent=pair;
 $("currentTab").textContent="★ "+pair;
 };
 
-$("autoTrade").checked=false;
-$("autoTrade").disabled=true;
-$("risk").max="1";
-
 $("scan").onclick=async()=>{
 $("scan").disabled=true;
 $("scan").textContent="Analysing…";
@@ -476,8 +471,8 @@ $("allResults").insertAdjacentHTML("beforeend",`
 <div><b>${escapeHTML(symbol)} · ${escapeHTML(data.signal)}</b>
 <small>${escapeHTML(data.reason)}<br>
 Next two candles: ${escapeHTML(data.outlook)} bias<br>
-Entry: ${data.entry} · SL: ${data.stopLoss}
-· TP: ${data.takeProfit}</small></div>
+Entry: ${escapeHTML(data.entry)} · SL: ${escapeHTML(data.stopLoss)}
+· TP: ${escapeHTML(data.takeProfit)}</small></div>
 </div>
 `);
 } catch(error) {

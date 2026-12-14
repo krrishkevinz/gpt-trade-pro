@@ -1,136 +1,86 @@
 
-// =====================================
-// MTBRIDGE API CONNECTION
-// =====================================
+import express from "express";
+import cors from "cors";
 
-const MTBRIDGE_API = "https://webhook.mtbridge.in";
+const app = express();
 
-let mt5BotEnabled = false;
+app.use(cors());
+app.use(express.json({ limit: "100kb" }));
 
-async function mtBridgeRequest(endpoint, payload = {}) {
-  const apiKey = process.env.MTBRIDGE_API_KEY;
+const PORT = process.env.PORT || 3000;
+const API_KEY = process.env.TWELVE_DATA_API_KEY;
 
-  if (!apiKey) {
-    throw new Error("MTBRIDGE_API_KEY is missing from Render Environment");
-  }
-
-  const response = await fetch(`${MTBRIDGE_API}/${endpoint}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      ...payload,
-      apikey: apiKey
-    })
+app.get("/", (req, res) => {
+  res.json({
+    status: "online",
+    name: "GPT Trade Pro",
+    version: "1.0.0",
+    trading: "signals only",
+    automaticTrading: false
   });
-
-  const data = await response.json();
-
-  if (!response.ok || data.success === false) {
-    throw new Error(data.message || data.error || "MTBridge request failed");
-  }
-
-  return data;
-}
-
-// Check MT5 connection and account balance
-app.get("/api/mt5/balance", async (req, res) => {
-  try {
-    const data = await mtBridgeRequest("balance");
-
-    res.json({
-      connected: true,
-      account: data
-    });
-  } catch (error) {
-    res.status(502).json({
-      connected: false,
-      error: error.message
-    });
-  }
 });
 
-// Check open MT5 positions
-app.get("/api/mt5/positions", async (req, res) => {
-  try {
-    const data = await mtBridgeRequest("positions");
-
-    res.json({
-      connected: true,
-      positions: data
-    });
-  } catch (error) {
-    res.status(502).json({
-      connected: false,
-      error: error.message
-    });
-  }
+app.get("/health", (req, res) => {
+  res.json({ status: "ok" });
 });
 
-// Check broker symbol information
-app.post("/api/mt5/symbol-info", async (req, res) => {
+app.post("/api/market", async (req, res) => {
   try {
-    const symbol = String(req.body.symbol || "").trim();
-
-    if (!symbol) {
-      return res.status(400).json({
-        error: "MT5 symbol is required"
+    if (!API_KEY) {
+      return res.status(500).json({
+        error: "TWELVE_DATA_API_KEY is missing in Render environment variables."
       });
     }
 
-    const data = await mtBridgeRequest("get_symbol_info", {
-      symbol
+    const { symbol, timeframe = "1h" } = req.body || {};
+
+    if (!symbol || typeof symbol !== "string") {
+      return res.status(400).json({
+        error: "A market symbol is required."
+      });
+    }
+
+    const allowed = [
+      "1min", "5min", "15min", "30min",
+      "1h", "4h", "1day"
+    ];
+
+    if (!allowed.includes(timeframe)) {
+      return res.status(400).json({
+        error: "Unsupported timeframe."
+      });
+    }
+
+    const pair = symbol.replace("/", "");
+
+    const url = new URL("https://api.twelvedata.com/time_series");
+    url.searchParams.set("symbol", pair);
+    url.searchParams.set("interval", timeframe);
+    url.searchParams.set("outputsize", "100");
+    url.searchParams.set("apikey", API_KEY);
+
+    const response = await fetch(url);
+    const data = await response.json();
+
+    if (!response.ok || data.status === "error") {
+      return res.status(502).json({
+        error: data.message || "Twelve Data request failed."
+      });
+    }
+
+    return res.json({
+      symbol,
+      timeframe,
+      values: data.values || []
     });
 
-    res.json(data);
   } catch (error) {
-    res.status(502).json({
-      error: error.message
+    return res.status(500).json({
+      error: error.message || "Server error."
     });
   }
 });
 
-// Start app-side bot control after checking MT5 connection.
-// This does NOT place trades yet.
-app.post("/api/mt5/start", async (req, res) => {
-  try {
-    const data = await mtBridgeRequest("balance");
-
-    mt5BotEnabled = true;
-
-    res.json({
-      success: true,
-      enabled: true,
-      message: "MT5 API connection verified. Trading execution is not enabled yet.",
-      account: data
-    });
-  } catch (error) {
-    mt5BotEnabled = false;
-
-    res.status(502).json({
-      success: false,
-      enabled: false,
-      error: error.message
-    });
-  }
-});
-
-// Stop app-side bot control
-app.post("/api/mt5/stop", (req, res) => {
-  mt5BotEnabled = false;
-
-  res.json({
-    success: true,
-    enabled: false,
-    message: "Bot control stopped."
-  });
-});
-
-// Bot status
-app.get("/api/mt5/status", (req, res) => {
-  res.json({
-    enabled: mt5BotEnabled,
-    tradingExecution: false
-  });
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`GPT Trade Pro server running on port ${PORT}`);
 });

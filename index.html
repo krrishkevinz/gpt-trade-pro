@@ -146,10 +146,10 @@ header{height:58px;display:flex;align-items:center;justify-content:space-between
 <div class="readinghead"><b>Readings · real quotes</b><small id="count">0 of 8</small></div>
 
 <div class="panel" id="forecastPanel">
-<b>Next two candle outlook</b>
-<div class="note" style="margin:5px 0 9px">Estimated direction for each timeframe · not guaranteed</div>
+<b>Timeframe breakdown · real analysis</b>
+<div class="note" style="margin:5px 0 9px">Actual BUY / SELL / MIXED status for each active timeframe</div>
 <div class="readings" id="forecastReadings">
-<div class="reading"><div class="ricon">—</div><div><b>1m</b><small>Awaiting scan</small></div></div>
+<div class="reading"><div class="ricon">—</div><div><b>15m</b><small>Awaiting scan</small></div></div>
 </div>
 </div>
 
@@ -182,15 +182,12 @@ header{height:58px;display:flex;align-items:center;justify-content:space-between
 <select id="style"><option value="scalping">Scalping</option><option value="swing">Swing trading</option></select>
 <label>Analysis timeframe</label>
 <select id="tf">
-<option value="1min">1min</option>
-<option value="5min">5min</option>
 <option value="15min">15min</option>
-<option value="30min">30min</option>
 <option value="1h">1h</option>
 <option value="4h">4h</option>
 <option value="1day">1day</option>
 </select>
-<p class="note">The scanner checks 1m, 5m, 15m, 30m, 1h, 4h and 1D where supported by your data provider.</p>
+<p class="note">The scanner checks 15m, 1h, 4h and 1D where supported by your data provider.</p>
 </div>
 
 <div class="panel">
@@ -228,8 +225,8 @@ header{height:58px;display:flex;align-items:center;justify-content:space-between
 <script>
 let pair="EUR/USD";
 let scanningAll=false;
-let selectedTimeframe="5min";
-let selectedExpirySeconds=300;
+let selectedTimeframe="15min";
+let selectedExpirySeconds=900;
 
 let expiryEndsAt=0;
 let expiryInterval=null;
@@ -353,7 +350,10 @@ document.querySelectorAll('#expiry button').forEach(x=>x.classList.remove('activ
 b.classList.add('active');
 selectedTimeframe=b.dataset.tf;
 selectedExpirySeconds=Number(b.dataset.exp);
+
+if(['15min','1h','4h','1day'].includes(selectedTimeframe)){
 $('tf').value=selectedTimeframe;
+}
 
 if(expiryEndsAt){
 $('expiryText').textContent='Timeframe changed — refresh signal';
@@ -421,11 +421,9 @@ throw new Error(data.error||'Signal request failed: '+response.status);
 return data;
 }
 
-function getForecastIcon(nextTwo){
-if(!nextTwo||!nextTwo.length)return '—';
-const dir=nextTwo[0].direction;
-if(dir==='UP')return '↗';
-if(dir==='DOWN')return '↘';
+function getBreakdownIcon(dir){
+if(dir==='BUY')return '↗';
+if(dir==='SELL')return '↘';
 return '—';
 }
 
@@ -448,14 +446,14 @@ $('readings').innerHTML=vals.map((v,i)=>`
 
 const forecasts=data.forecasts||[];
 $('forecastReadings').innerHTML=forecasts.map(f=>{
-const icon=getForecastIcon(f.nextTwo);
+const dir=f.direction||'MIXED';
+const icon=getBreakdownIcon(dir);
+const scoreText=f.score!==undefined?('Score: '+f.score):'';
+const rsiText=f.rsi!==undefined?(' · RSI: '+Number(f.rsi).toFixed(1)):'';
 return `
 <div class="reading"><div class="ricon">${icon}</div><div>
-<b>${escapeHTML(f.timeframe)}</b><small>${
-f.nextTwo
-?'Candle 1: '+escapeHTML(f.nextTwo[0].direction)+' ('+escapeHTML(f.nextTwo[0].confidence)+'%) · Candle 2: '+escapeHTML(f.nextTwo[1].direction)+' ('+escapeHTML(f.nextTwo[1].confidence)+'%)'
-:'Forecast unavailable'
-}</small></div></div>`;
+<b>${escapeHTML(f.timeframe)} · ${escapeHTML(dir)}</b>
+<small>${scoreText}${rsiText}</small></div></div>`;
 }).join('');
 
 $('count').textContent=vals.length+' of 8';

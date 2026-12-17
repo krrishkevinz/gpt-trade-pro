@@ -200,7 +200,7 @@ app.post("/api/signal", async (req, res) => {
     const sells = results.filter(x => x.analysis.direction === "SELL").length;
     const mixed = results.filter(x => x.analysis.direction === "MIXED").length;
 
-    // Changed from 3 to 2 of 4 for more frequent clear signals
+    // 2 of 4 alignment for clearer, more frequent signals
     let signal = "NO SETUP";
     if (buys >= 2 && a.direction === "BUY") signal = "BUY";
     if (sells >= 2 && a.direction === "SELL") signal = "SELL";
@@ -253,6 +253,9 @@ app.post("/api/signal", async (req, res) => {
 
       return {
         timeframe: item.timeframe,
+        direction: x.direction,
+        score: x.score,
+        rsi: x.rsi,
         nextTwo: [
           { direction: candle1Dir, confidence: c1Conf },
           { direction: candle2Dir, confidence: c2Conf }
